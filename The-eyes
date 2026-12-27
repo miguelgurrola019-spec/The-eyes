@@ -1,0 +1,403 @@
+#!/usr/bin/env python3
+"""THE EYES - herramienta para Termux. Instalar: python theeyes.py --install"""
+import base64, getpass, hashlib, json, math, os, platform, secrets, shutil
+import socket, string, subprocess, sys, time, zlib
+
+HASHES = {"88038ee5e8f1f82cfc0247a898794e91937495b1e165bf9a2fc34134f97fa08c", "9ba4aad578ea63adceb9a1084382045991fe1030b07f860354188cca4cf7c5a2"}
+LOGO_W, LOGO_H = 96, 121
+LOGO = (
+    "eNrtmtt2QiEMRDP//9N9ag+QC5kAtVZ4cS09bHCAkIyK3Hbbn2vAe/MFdw13rhZO"
+    "CgzoAbBvhwB6AGvI6v4y+NaQVcUBRUPER1aTkQ8Jhpyf3O6DkI+Aj1TIaHoj4hMK"
+    "GQKMMIjzTkYha4IMH5OjYQFMGmBLZgphKdKvn8JZ/HE7hIe0644MX327OAi0/RVf"
+    "DyjqUz/I4LX8WLAocDhTPM0fmx5PwPERz3/yfab6e11W+H0/jg+aD4aPJD/b0nzr"
+    "ukv1TD9U4TOb97kN0oqoeB3zkZh7FL3nM/O27+SCfa6sydqrvTmqnMztiL3VBd10"
+    "8khtN67GiaSOwwcqafCPTNLzZTP/O6cI+CX8yBd9Mpf40vB7GZb4aknFj6OL85dO"
+    "nl1lyXB2oofWqzTIWX6yFAXNp2pd0HyudGT4hLIP/8T0a97Qcj2fr5ff0Q/Dv7fD"
+    "jgt4ev3P83H5v8V3rvZdHqpmOXVZ0So/zPdryNKRtlnz6z/PR2KzKD5W+DLN3Zj7"
+    "1DCnZ/kRaP7EgWvzX57f1OxOIjfU9jV+U6aEhSCViNqV3Gv4UuWD4qPOl8N8OGfH"
+    "tTfZ+XtH3+STFkf0uGuBbOJLYLHYAZmdTORnPY6ShGZP1c8RxjvK8hnncg9fJm/I"
+    "bj4qfMJypQ88lO+Y41MpOL/A3A/aJUvzNL/ktsCO7qVAPjEbAz49hMsXz5it8HX2"
+    "MfKrnmDPbxM6w4WsLnCXvnb89rX2X46WLxG/WjubWbf1uvBXFLOeUcn9JvzqYx/V"
+    "ria33fYB5+oLH1kNEw=="
+)
+
+R = "\033[38;2;255;30;50m"
+W = "\033[97m"
+G = "\033[90m"
+X = "\033[0m"
+
+
+def clear():
+    print("\033[2J\033[3J\033[H", end="", flush=True)
+
+
+def size():
+    s = shutil.get_terminal_size((48, 32))
+    return s.columns, s.lines
+
+
+def paint(cols, rows, pixel):
+    """Dibuja con medios bloques: cada celda son 2 pixeles."""
+    lines = []
+    for r in range(rows):
+        line = ""
+        for x in range(cols):
+            a, b = pixel(x, 2 * r), pixel(x, 2 * r + 1)
+            if a and b:
+                line += "\033[38;2;%d;%d;%dm\033[48;2;%d;%d;%dm▀" % (a + b)
+            elif a:
+                line += "\033[38;2;%d;%d;%dm▀" % a
+            elif b:
+                line += "\033[38;2;%d;%d;%dm▄" % b
+            else:
+                line += " "
+            line += X
+        lines.append(line)
+    return lines
+
+
+# ---------- Ojo ----------
+def eye_frame(cols, rows, o):
+    """o = apertura: 1 abierto, 0 cerrado."""
+    height = rows * 2
+    cx, cy = (cols - 1) / 2, height * 0.53
+    a = min(cols * 0.47, height * 0.66)
+    b = a * 0.52
+    iris = b * 0.74
+
+    def lids(u):
+        k = max(0.0, 1 - u * u)
+        top, low = -b * k ** 0.8, b * 0.72 * k ** 0.9
+        return top, low - o * (low - top), low
+
+    lashes = set()
+    for i in range(-8, 9):
+        u = i / 9
+        lid = lids(u)[1]
+        length = b * (0.48 - 0.2 * abs(u))
+        for t in range(int(length) + 1):
+            curve = 1 - 0.3 * t / max(length, 1)
+            lashes.add((round(cx + u * a + t * u * 0.7),
+                        round(cy + lid + t * (1 - 2 * o) * curve)))
+
+    def pixel(x, y):
+        if (x, y) in lashes:
+            return (200, 15, 35)
+        u, v = (x - cx) / a, y - cy
+        if abs(u) > 1:
+            return None
+        top, lid, low = lids(u)
+        if abs(v - lid) < 1 or abs(v - low) < 0.7:
+            return (255, 40, 60)
+        if abs(v - (top * 1.35 - 1.5)) < 0.6:
+            return (120, 0, 22)
+        if top < v < lid:  # parpado bajando
+            s = int(35 + 55 * (v - top) / (lid - top + 0.1))
+            return (s, s // 8, s // 5)
+        if not lid < v < low:
+            return None
+        dx = x - cx
+        d = math.hypot(dx, v)
+        if math.hypot(dx + iris * 0.34, v + iris * 0.34) < iris * 0.17:
+            return (255, 255, 255)
+        if d < iris * 0.38:
+            return (5, 0, 0)
+        if d < iris:
+            ang = math.atan2(v, dx)
+            fiber = math.sin(ang * 23 + 2 * math.sin(ang * 7)) * 0.5 + 0.5
+            light = 0.4 + 0.6 * fiber * (1 - d / iris * 0.4)
+            if d > iris * 0.85:
+                light *= 0.4
+            return (int(255 * light), int(80 * light * fiber), int(30 * light))
+        s = int(230 - 140 * u * u - (45 if v < lid + 3 else 0))
+        if abs(u) > 0.55 and abs(math.sin(v * 0.6 + u * 15)) < 0.1:
+            return (s, s // 4, s // 4)
+        return (s, s, s)
+
+    return paint(cols, rows, pixel)
+
+
+def eye_animation():
+    clear()
+    print("\033[?25l", end="")
+    steps = [1 - i / 16 for i in range(17)]
+    for n, o in enumerate(steps):
+        cols, rows = size()
+        sys.stdout.write("\033[H" + "\n".join(eye_frame(cols, rows - 1, o)))
+        sys.stdout.flush()
+        time.sleep(1.3 if n == 0 else 0.07)
+    time.sleep(0.9)
+    clear()
+    print("\033[?25h", end="")
+
+
+# ---------- Logo y dispositivo ----------
+def logo_lines(max_cols, max_rows):
+    try:
+        data = zlib.decompress(base64.b64decode(LOGO))
+    except (ValueError, zlib.error):
+        return ["[logo mal copiado]"], 18
+    s = min(max_cols / LOGO_W, max_rows * 2 / LOGO_H)
+    w, h = max(1, int(LOGO_W * s)), max(1, int(LOGO_H * s) // 2)
+
+    def span(i, total, parts):
+        start = i * total // parts
+        return range(start, max(start + 1, (i + 1) * total // parts))
+
+    def on(x, y):
+        xs, ys = span(x, LOGO_W, w * 2), span(y, LOGO_H, h * 2)
+        lit = sum(data[j * LOGO_W + i] for i in xs for j in ys)
+        return lit * 100 >= len(xs) * len(ys) * 62
+
+    # cuadrantes: el doble de detalle horizontal
+    blocks = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"
+    lines = []
+    for y in range(h):
+        line = "".join(blocks[on(2 * x, 2 * y) + 2 * on(2 * x + 1, 2 * y)
+                              + 4 * on(2 * x, 2 * y + 1) + 8 * on(2 * x + 1, 2 * y + 1)]
+                       for x in range(w))
+        lines.append(W + line + X)
+    return lines, w
+
+
+def run(cmd, timeout=5):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def prop(name):
+    return run(["getprop", name])
+
+
+def device():
+    mem = {}
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                key, value = line.split(":")
+                mem[key] = int(value.split()[0]) // 1024
+    except (OSError, ValueError):
+        pass
+    packages = "?"
+    try:
+        status = os.environ.get("PREFIX", "/usr") + "/var/lib/dpkg/status"
+        with open(status, errors="ignore") as f:
+            packages = sum(line.startswith("Package:") for line in f)
+    except OSError:
+        pass
+    up = int(time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC)))
+    disk = shutil.disk_usage(os.path.expanduser("~"))
+    model = f"{prop('ro.product.manufacturer')} {prop('ro.product.model')}".strip()
+    android = prop("ro.build.version.release")
+    chip = prop("ro.soc.model") or prop("ro.board.platform") or platform.machine()
+    total = mem.get("MemTotal", 0)
+    return [
+        ("OS", f"Android {android}" if android else platform.system()),
+        ("Equipo", model or platform.node()),
+        ("Kernel", platform.release()),
+        ("CPU", f"{chip} ({os.cpu_count()})"),
+        ("RAM", f"{total - mem.get('MemAvailable', 0)}/{total} MiB"),
+        ("Disco", f"{disk.used / 2**30:.1f}/{disk.total / 2**30:.1f} GiB"),
+        ("Uptime", f"{up // 86400}d {up // 3600 % 24}h {up // 60 % 60}m"),
+        ("Paquetes", packages),
+        ("Shell", os.path.basename(os.environ.get("SHELL", "?"))),
+    ]
+
+
+# ---------- Funciones ----------
+def network():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("8.8.8.8", 80))
+            print("IP local:", s.getsockname()[0])
+        except OSError:
+            print("Sin conexión.")
+
+
+def ask_host():
+    host = input("Host o dominio: ").strip()
+    return "" if host.startswith("-") else host
+
+
+def ping():
+    host = ask_host()
+    if host:
+        subprocess.run(["ping", "-c", "4", host])
+
+
+def dns():
+    host = ask_host()
+    if host:
+        try:
+            for ip in sorted({r[4][0] for r in socket.getaddrinfo(host, None)}):
+                print(ip)
+        except (OSError, UnicodeError):
+            print("No se pudo resolver.")
+
+
+def ports():
+    print("Revisando puertos 1-10000 de tu propio equipo...")
+    found = []
+    for port in range(1, 10001):
+        with socket.socket() as s:
+            s.settimeout(0.05)
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                found.append(str(port))
+    print("Abiertos:", ", ".join(found) or "ninguno")
+
+
+def update():
+    if not shutil.which("pkg"):
+        print("Solo funciona en Termux.")
+    elif subprocess.run(["pkg", "update"]).returncode == 0:
+        subprocess.run(["pkg", "upgrade"])
+
+
+def storage():
+    d = shutil.disk_usage(os.path.expanduser("~"))
+    pct = d.used / d.total
+    n = max(10, size()[0] - 8)
+    print(R + "█" * int(n * pct) + G + "░" * (n - int(n * pct)) + X, f"{pct:.0%}")
+    print(f"Usado: {d.used / 2**30:.1f} GiB | Libre: {d.free / 2**30:.1f} GiB")
+
+
+def battery():
+    try:
+        d = json.loads(run(["termux-battery-status"], 10))
+        print(f"{d['percentage']}% | {d['status']} | {d['temperature']:.1f} °C")
+    except (ValueError, KeyError):
+        print("Instala 'pkg install termux-api' y la app Termux:API.")
+
+
+def new_password():
+    text = input("Largo [20]: ").strip()
+    n = min(int(text), 128) if text.isdecimal() and int(text) > 0 else 20
+    chars = string.ascii_letters + string.digits + "!@#$%&*-_?"
+    print("".join(secrets.choice(chars) for _ in range(n)))
+
+
+def sha256():
+    text = input("Texto o ruta de archivo: ")
+    path = os.path.expanduser(text)
+    digest = hashlib.sha256()
+    try:
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                for block in iter(lambda: f.read(65536), b""):
+                    digest.update(block)
+        else:
+            digest.update(text.encode())
+        print(digest.hexdigest())
+    except OSError as error:
+        print("Error:", error)
+
+
+FUNCS = [
+    ("Mi red (IP)", network), ("Ping", ping), ("Buscar DNS", dns),
+    ("Mis puertos", ports), ("Actualizar", update),
+    ("Almacenamiento", storage), ("Batería", battery),
+    ("Crear clave", new_password), ("Hash SHA-256", sha256),
+    ("Ver el ojo", eye_animation),
+]
+
+
+# ---------- Pantallas ----------
+def home():
+    clear()
+    cols, rows = size()
+    specs = device()
+
+    def spec_lines(width):
+        return [f"{R}{k}: {W}{str(v)[:max(0, width - len(k) - 2)]}{X}"
+                for k, v in specs]
+
+    if cols >= 72:
+        logo, w = logo_lines(cols - 40, max(10, rows - 11))
+        info = spec_lines(cols - w - 3)
+        for i in range(max(len(logo), len(info))):
+            left = logo[i] if i < len(logo) else " " * w
+            print(left + "   " + (info[i] if i < len(info) else ""))
+    else:
+        logo, w = logo_lines(cols, max(8, rows - 19))
+        print("\n".join(" " * ((cols - w) // 2) + line for line in logo))
+        print("\n".join(spec_lines(cols)))
+
+    half = (cols - 3) // 2
+    print(R + "─" * cols)
+    for i in range(5):
+        left = f"{i + 1}. {FUNCS[i][0]}"[:half]
+        right = f"{i + 6}. {FUNCS[i + 5][0]}"[:cols - half - 2]
+        print(f"{W}{left:<{half}}{R}| {W}{right}")
+    print(R + "─" * cols)
+    print(f"{G}0. Salir{X}")
+
+
+def login():
+    for attempts in (3, 2, 1):
+        clear()
+        cols = size()[0]
+        w = min(cols - 2, 34)
+        for line in ("╔" + "═" * w + "╗",
+                     "║" + "PON LA CONTRASEÑA".center(w) + "║",
+                     "╚" + "═" * w + "╝"):
+            print(R + line.center(cols) + X)
+        print(f"{G}Intentos: {attempts}{X}")
+        password = getpass.getpass("> ").strip()
+        if hashlib.sha256(password.encode()).hexdigest() in HASHES:
+            return True
+        print(R + "Contraseña incorrecta." + X)
+        time.sleep(1.2)
+    return False
+
+
+def install():
+    prefix = os.environ.get("PREFIX", "")
+    if "com.termux" not in prefix:
+        sys.exit("Ejecuta la instalación dentro de Termux.")
+    target = prefix + "/bin/the"
+    if os.path.exists(target):
+        with open(target, errors="ignore") as f:
+            if "theeyes" not in f.read():
+                sys.exit("Ya existe otro comando llamado 'the'.")
+    folder = os.path.expanduser("~/.theeyes")
+    os.makedirs(folder, exist_ok=True)
+    dest = folder + "/theeyes.py"
+    if os.path.abspath(__file__) != dest:
+        shutil.copyfile(__file__, dest)
+    with open(target, "w") as f:
+        f.write(f'#!{prefix}/bin/sh\n[ "$1" = eyes ] && exec python "{dest}"\n'
+                'echo "Uso: the eyes"\n')
+    os.chmod(target, 0o755)
+    print("Listo. Ahora escribe: the eyes")
+
+
+def main():
+    if "--install" in sys.argv:
+        return install()
+    try:
+        if not login():
+            return
+        eye_animation()
+        while True:
+            home()
+            option = input(f"{R}THE EYES > {X}").strip()
+            if option == "0":
+                break
+            if option.isdecimal() and 1 <= int(option) <= len(FUNCS):
+                name, func = FUNCS[int(option) - 1]
+                clear()
+                print(f"{R}== {name} =={X}")
+                func()
+                if func is not eye_animation:
+                    input(f"\n{G}Enter para volver{X}")
+    except (KeyboardInterrupt, EOFError):
+        pass
+    finally:
+        print(X + "\033[?25h")
+
+
+if __name__ == "__main__":
+    main()
