@@ -14,7 +14,7 @@ Abre Termux y ejecuta los comandos uno por uno:
 ```bash
 pkg update
 pkg install git python
-git clone https://github.com/TU_USUARIO/theeyes
+git clone https://github.com/miguelgurrola019-spec/theeyes
 python theeyes/theeyes.py --install
 ```
 
